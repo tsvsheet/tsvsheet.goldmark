@@ -8,20 +8,22 @@ import (
 )
 
 // sheetHTML parses and computes a .tsvt body and returns its HTML: a computed
-// <table> on success, or a visible error <div> when the body is malformed. A
+// <table> on success, or a visible error <div> when the body is malformed or over
+// the limits. A
 // computed error value in a cell (#DIV/0!, #REF!) is data and renders as its
 // cell text within the table.
 func (c config) sheetHTML(src []byte) string {
-	doc, err := tsvsheet.ParseDocument(src)
+	doc, err := tsvsheet.ParseDocumentWith(src, c.limits)
 	if err != nil {
 		return errorHTML(err)
 	}
-	view, _ := doc.View()
-	return c.tableHTML(doc.Sheet().Compute(), view, src)
+	view, _ := doc.View() // a directive that does not parse hides nothing, as in each host
+	grid := doc.Sheet().ComputeWith(tsvsheet.ComputeOptions{At: c.clock(), Limits: c.limits})
+	return c.tableHTML(grid, view, src)
 }
 
-// errorHTML renders a parse failure as a visible, HTML-escaped error pane so a
-// malformed block is never silent and never breaks the page.
+// errorHTML renders a parse failure as a visible, HTML-escaped error pane so the
+// reader sees that a block is malformed and the page around it stays whole.
 func errorHTML(err error) string {
 	return `<div class="tsvsheet-error">` + html.EscapeString(err.Error()) + `</div>`
 }
@@ -31,8 +33,8 @@ func errorHTML(err error) string {
 // out, and a `#.header` row is written as <th> — a rendered fence is a viewport,
 // so the declarations apply. Cell text is untrusted and HTML-escaped. The
 // optional raw-source <details> pane follows, carrying the source verbatim so
-// what is hidden is still one click away. Builder writes never fail, so their
-// always-nil errors are deliberately discarded.
+// what is hidden is still one click away. The errors of the builder are
+// discarded, because strings.Builder documents them as nil.
 func (c config) tableHTML(grid tsvsheet.Grid, view tsvsheet.View, src []byte) string {
 	var b strings.Builder
 	_, _ = b.WriteString(`<table class="`)

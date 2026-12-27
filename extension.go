@@ -31,7 +31,8 @@ type extension struct {
 
 // New builds a goldmark.Extender that renders ```sheet blocks as computed HTML
 // tables, applying the given options over the defaults. Called with no options
-// it uses the defaults: table class "tsvsheet" and no source pane.
+// it uses the defaults: table class "tsvsheet", no source pane, the clock of the
+// computer, and tsvsheet.DefaultLimits.
 func New(opts ...Option) goldmark.Extender {
 	return extension{cfg: resolve(opts)}
 }

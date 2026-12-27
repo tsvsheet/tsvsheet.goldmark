@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	tsvsheet "github.com/tsvsheet/go-tsvsheet"
 	"github.com/yuin/goldmark"
 
 	tsvgoldmark "github.com/tsvsheet/tsvsheet.goldmark"
@@ -96,9 +98,9 @@ func TestConvert(t *testing.T) {
 		},
 		{
 			name: "WithClass changes the table class",
-			ext:  tsvgoldmark.New(tsvgoldmark.WithClass("grid")),
+			ext:  tsvgoldmark.New(tsvgoldmark.WithClass(`grid "a"`)),
 			src:  fence("sheet", "1\t2"),
-			want: []string{`<table class="grid">`},
+			want: []string{`<table class="grid &#34;a&#34;">`},
 		},
 		{
 			name: "WithSource appends the raw source pane",
@@ -202,6 +204,67 @@ func TestExtensionIsSafeToShareAcrossGoldmarkInstances(t *testing.T) {
 	assert.Equal(t, first, again, "the same input renders the same however often the extender is reused")
 	assert.NotEqual(t, first, second)
 	assert.NotContains(t, second, ">1<", "and no document leaks into the next")
+}
+
+// TestWithClock states that the date functions of a block read the given clock,
+// once for each block, so the cells of one table agree.
+func TestWithClock(t *testing.T) {
+	t.Parallel()
+
+	reads := 0
+	clock := func() time.Time {
+		reads++
+		return time.Date(2026, 1, 2, 3, 4, reads, 0, time.UTC)
+	}
+	out := convert(t, tsvgoldmark.New(tsvgoldmark.WithClock(clock)),
+		fence("sheet", "=today()\t=second(now())\t=second(now())")+"\n"+fence("sheet", "=second(now())"))
+	assert.Contains(t, out, "<tr><td>2026-01-02</td><td>1</td><td>1</td></tr>")
+	assert.Contains(t, out, "<tr><td>2</td></tr>")
+	assert.Equal(t, 2, reads)
+}
+
+// TestWithLimits states both refusals: a block with too many cells renders the
+// error pane, and a result with too many cells is #LIMIT!.
+func TestWithLimits(t *testing.T) {
+	t.Parallel()
+
+	limits := tsvsheet.DefaultLimits()
+	limits.ResidentCells, limits.ResultCells = 4, 2
+	ext := tsvgoldmark.New(tsvgoldmark.WithLimits(limits))
+	assert.Contains(t, convert(t, ext, fence("sheet", "1\t2\n3\t4")), "<td>4</td>")
+	assert.Contains(t, convert(t, ext, fence("sheet", "1\n2\n3\n4\n5")), `<div class="tsvsheet-error">`)
+	assert.Contains(t, convert(t, ext, fence("sheet", "=sequence(3)")), "<td>#LIMIT!</td>")
+}
+
+// TestDefaultLimits states that a block of a host without limits is bounded too.
+func TestDefaultLimits(t *testing.T) {
+	t.Parallel()
+
+	out := convert(t, tsvgoldmark.New(), fence("sheet", "=sequence(100000000)"))
+	assert.Contains(t, out, "<td>#LIMIT!</td>")
+}
+
+// TestDirectiveThatDoesNotParse states that a mistyped directive changes nothing:
+// every row and column stays in the table.
+func TestDirectiveThatDoesNotParse(t *testing.T) {
+	t.Parallel()
+
+	out := convert(t, tsvgoldmark.New(), fence("sheet", "#.hide\trows(foo)\na\nb"))
+	assert.Contains(t, out, `<table class="tsvsheet"><tr><td>a</td></tr><tr><td>b</td></tr></table>`)
+}
+
+// TestBlockInsideOtherBlocks states that the indentation and the markers of the
+// blocks around a sheet are not part of its cells.
+func TestBlockInsideOtherBlocks(t *testing.T) {
+	t.Parallel()
+
+	const want = "<tr><td>1</td><td>2</td></tr>"
+	for _, src := range []string{
+		"- item\n\n  ```sheet\n  1\t=A1+1\n  ```\n", "1. x\n\n\t```sheet\n\t1\t=A1+1\n\t```\n",
+		"> ```sheet\n> 1\t=A1+1\n> ```\n", "~~~sheet\r\n1\t=A1+1\r\n~~~\r\n", "```sheet title=x\n1\t=A1+1\n",
+	} {
+		assert.Contains(t, convert(t, tsvgoldmark.New(), src), want, "%q", src)
+	}
 }
 
 // TestExtensionRendersNamedValues pins the 023 seam in the fence host: a
