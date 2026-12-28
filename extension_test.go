@@ -106,7 +106,7 @@ func TestConvert(t *testing.T) {
 			name: "WithSource appends the raw source pane",
 			ext:  tsvgoldmark.New(tsvgoldmark.WithSource(true)),
 			src:  fence("sheet", "1\t2"),
-			want: []string{`<details class="tsvsheet-source">`, "<summary>source</summary>", "1\t2"},
+			want: []string{`<details class="tsvsheet-source">`, "<summary>source</summary>", "1\t2\n</pre></details>"},
 		},
 		{
 			name:    "default omits the source pane",
